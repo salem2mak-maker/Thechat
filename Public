@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<title>تطبيق اجتماعي شامل</title>
+<style>
+body{font-family:Arial;direction:rtl;background:#f9f9f9;padding:10px;}
+#chat{border:1px solid #ccc;height:200px;overflow:auto;background:#fff;padding:5px;margin-bottom:10px;}
+.system{color:red;font-weight:bold;}
+video{width:300px;border:1px solid #333;margin:5px;}
+#videos{margin-top:10px;}
+section{border:1px solid #ddd;padding:10px;margin-bottom:10px;background:#fdfdfd;}
+h2,h3{margin:5px;}
+</style>
+</head>
+<body>
+<h2>📱 تطبيق اجتماعي شامل</h2>
+
+<section>
+<h3>التسجيل / الدخول</h3>
+<input id="username" placeholder="اسم المستخدم">
+<input id="password" type="password" placeholder="كلمة السر">
+<input id="age" type="number" placeholder="العمر">
+<button onclick="register()">تسجيل</button>
+<button onclick="login()">تسجيل دخول</button>
+<button onclick="forgot()">نسيت كلمة السر</button>
+</section>
+
+<section>
+<h3>الدردشة</h3>
+<div id="chat"></div>
+<input id="msg" placeholder="اكتب رسالة">
+<input id="to" placeholder="لـ (اختياري)">
+<button onclick="sendMsg()">إرسال</button>
+</section>
+
+<section>
+<h3>مالك / أدمن</h3>
+<input id="roleCode" placeholder="رمز (SLM / SAL)">
+<button onclick="loginRole()">دخول كمالك/أدمن</button>
+<br><br>
+<input id="targetUser" placeholder="اكتب اسم حساب">
+<button onclick="getPassword()">اعرض باسورد الحساب</button>
+<p id="passDisplay"></p>
+<br>
+<input id="adminTarget" placeholder="اسم الحساب لتغيير المتابعين">
+<input id="followersAmount" type="number" placeholder="كمية التغيير (+/-)">
+<button onclick="changeFollowers()">تغيير المتابعين</button>
+</section>
+
+<section>
+<h3>بث مباشر</h3>
+<button onclick="startLive()">ابدأ البث</button>
+<button onclick="watchLive()">مشاهدة البث</button>
+<video id="local" autoplay muted></video>
+<video id="remote" autoplay></video>
+</section>
+
+<section>
+<h3>رفع فيديو</h3>
+<input type="file" id="videoFile">
+<button onclick="uploadVideo()">رفع الفيديو</button>
+<div id="videos"></div>
+</section>
+
+<section>
+<h3>قسم +18</h3>
+<p>يجب تصوير الوجه للتحقق</p>
+<input type="checkbox" id="adultCheck"> أنا فوق 18 سنة وأوافق
+<button onclick="verifyAdult()">تحقق</button>
+</section>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+const socket = io("http://localhost:8000");
+
+function register(){
+  fetch("/register",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    username:document.getElementById("username").value,
+    password:document.getElementById("password").value,
+    age:document.getElementById("age").value
+  })}).then(r=>r.json()).then(r=>alert(r.msg||r.error));
+}
+
+function login(){
+  fetch("/login",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    username:document.getElementById("username").value,
+    password:document.getElementById("password").value
+  })}).then(r=>r.json()).then(r=>alert(r.msg||r.error));
+}
+
+function forgot(){
+  const username=prompt("اسم الحساب");
+  const age=prompt("كم عمرك؟");
+  const createdAt=prompt("متى أنشأت الحساب؟ (YYYY-MM-DD)");
+  fetch("/forgot",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({username,age,createdAt})})
+  .then(r=>r.json()).then(r=>alert(r.msg||r.error));
+}
+
+function sendMsg(){
+  const from=document.getElementById("username").value;
+  const to=document.getElementById("to").value||null;
+  const msg=document.getElementById("msg").value;
+  socket.emit("chatMsg",{from,to,msg});
+  document.getElementById("msg").value="";
+}
+
+function loginRole(){
+  const code=document.getElementById("roleCode").value;
+  if(code==="SLM") socket.emit("ownerLogin",{code});
+  if(code==="SAL") socket.emit("adminLogin",{code});
+}
+
+function getPassword(){
+  const username=document.getElementById("targetUser").value;
+  socket.emit("getPassword",{username});
+}
+
+function changeFollowers(){
+  const target=document.getElementById("adminTarget").value;
+  const amount=parseInt(document.getElementById("followersAmount").value);
+  socket.emit("changeFollowers",{target,amount});
+}
+
+function uploadVideo(){
+  const file=document.getElementById("videoFile").files[0];
+  if(!file) return alert("اختر ملف");
+  const formData=new FormData();
+  formData.append("video",file);
+  formData.append("username",document.getElementById("username").value);
+  fetch("/uploadVideo",{method:"POST",body:formData})
+  .then(r=>r.json()).then(r=>{
+    alert(r.msg||r.error);
+    if(r.path) document.getElementById("videos").innerHTML+=`<video src="${r.path}" controls></video>`;
+  });
+}
+
+let pc;
+function createPeer(){
+  pc=new RTCPeerConnection();
+  pc.onicecandidate=e=>{if(e.candidate) socket.emit("candidate",e.candidate)};
+  pc.ontrack=e=>document.getElementById("remote").srcObject=e.streams[0];
+}
+
+async function startLive(){
+  const followers=parseInt(prompt("كم عدد متابعينك؟"));
+  if(followers<100){ alert("❌ تحتاج 100 متابع على الأقل للبث"); return; }
+  createPeer();
+  const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+  document.getElementById("local").srcObject=stream;
+  stream.getTracks().forEach(track=>pc.addTrack(track,stream));
+  const offer=await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  socket.emit("offer",offer);
+}
+
+function watchLive(){ createPeer(); }
+
+socket.on("offer", async offer=>{await pc.setRemoteDescription(new RTCSessionDescription(offer)); const answer=await pc.createAnswer(); await pc.setLocalDescription(answer); socket.emit("answer",answer);});
+socket.on("answer", async answer=>{await pc.setRemoteDescription(new RTCSessionDescription(answer));});
+socket.on("candidate", async candidate=>{try{await pc.addIceCandidate(new RTCIceCandidate(candidate));}catch(e){console.error(e);}});
+
+function verifyAdult(){
+  const username=document.getElementById("username").value;
+  const verified=document.getElementById("adultCheck").checked;
+  socket.emit("verifyAdult",{username,verified});
+}
+
+socket.on("showPassword",({username,password})=>document.getElementById("passDisplay").innerText=`كلمة السر لـ ${username}: ${password}`);
+socket.on("chatMsg",({user,msg,private})=>document.getElementById("chat").innerHTML+=`<p><b>${user}${private?' (خاص)':''}:</b> ${msg}</p>`);
+socket.on("systemMsg",msg=>document.getElementById("chat").innerHTML+=`<p class="system">${msg}</p>`);
+</script>
+</body>
+</html>
